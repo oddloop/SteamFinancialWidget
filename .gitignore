@@ -1,0 +1,9 @@
+/target/
+/dist/
+/.tools/
+*.res
+*.exe
+*.pdb
+*.key
+*.env
+config.local.json

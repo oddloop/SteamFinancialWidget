@@ -1,0 +1,22 @@
+[package]
+name = "steam-financial-widget"
+version = "1.0.0"
+edition = "2024"
+description = "Ultra-lightweight Pure Rust + Win32 floating desktop widget for Steam live players and Steamworks net sales."
+license = "MIT"
+repository = "https://github.com/oddloop/SteamFinancialWidget"
+homepage = "https://github.com/oddloop/SteamFinancialWidget"
+build = "build.rs"
+
+[[bin]]
+name = "SteamFinancialWidget"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
