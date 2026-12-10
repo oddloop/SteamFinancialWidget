@@ -4,9 +4,9 @@
 
 > Unofficial third-party open-source utility for Steamworks developers. Not affiliated with Valve Corporation.
 
-An ultra-lightweight, standalone native Windows 10/11 floating desktop widget for monitoring your Steam game's **live concurrent players (CCU)** and **net units sold** directly on your desktop — without keeping a Steamworks browser tab open.
+A standalone Windows 10/11 floating desktop widget for monitoring a Steam game's **live concurrent players (CCU)** and **net units sold** without keeping a Steamworks browser tab open.
 
-Written in **Pure Rust + Win32 FFI + WinHTTP** with **zero external crates** and **zero runtime installations** (~313 KB standalone `.exe`, `< 1 MB` idle working set, `0.00%` idle CPU).
+Written in Rust using Win32 FFI and WinHTTP with no external crates (~315 KB standalone `.exe`, no runtime required).
 
 ![Steam Financial Widget Preview](assets/preview.png)
 
@@ -20,10 +20,10 @@ Grab the latest standalone `SteamFinancialWidget.exe` (Windows x64) from [GitHub
 
 ## Features
 
-- **Zero-dependency native footprint**: Single **~313 KB** standalone executable. No .NET Runtime, no WebView2, no Electron, no GDI+/Direct2D bloat, and zero third-party Rust crates. Calls Windows built-in `winhttp.dll` (TLS 1.3 + HTTP/2 + system proxy), `crypt32.dll` (DPAPI), `gdi32.dll` + `UpdateLayeredWindow` (ClearType 32-bit DIB + Apple-style continuous squircle curvature), and `shell32.dll` (system tray) directly.
-- **Idle power & memory efficiency**: Dynamic refresh timer (no 1-second polling loop), scoped background worker threads (zero idle worker threads), automatic Windows EcoQoS + idle working-set trimming, and debounced sleep/resume & network-change recovery.
+- **Standalone native binary**: Single ~315 KB `.exe` with no .NET Runtime, WebView2, or Electron. Uses Windows built-in `winhttp.dll` (TLS 1.3, HTTP/2, system proxy), `crypt32.dll` (DPAPI), `gdi32.dll` + `UpdateLayeredWindow` (ClearType DIB with continuous squircle corners), and `shell32.dll` (system tray).
+- **Low idle overhead**: Dynamic refresh timer (no 1-second polling loop), scoped worker threads, Windows EcoQoS + idle working-set trimming (`< 1 MB` idle working set, `0.00%` idle CPU), and debounced sleep/resume & network-change recovery.
 - **Minimalism, Mini mode & free scaling**:
-  - Toggle **Mini mode (numbers only)** from the top of the right-click menu or Settings for a borderless numeric badge (full details stay available on hover).
+  - Toggle **Mini mode (numbers only)** from the top of the right-click menu or Settings for a borderless numeric badge (full details remain on hover).
   - Drag any edge or corner to proportionally resize the widget (**50%–300%**, remembered independently for Standard and Mini modes) with continuous Apple squircle curvature preserved even at minimum scale.
   - Choose header density: **App name only** (clean default), **App name + metric labels**, or **Hidden (numbers only)**.
   - Choose text/number alignment (**Left**, **Center**, or **Right** — default `Right`) and toggle **thousands separator (`,`)** (`12,340` vs `12340`).
