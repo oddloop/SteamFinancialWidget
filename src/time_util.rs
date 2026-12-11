@@ -26,13 +26,26 @@ impl CivilDate {
         }
     }
 
-    pub fn today_utc() -> Self {
-        Self::from_unix_secs(now_unix_secs())
+    /// Returns today's date in US Pacific Time (America/Los_Angeles, PST UTC-8 / PDT UTC-7),
+    /// matching Steam `IPartnerFinancialsService` daily sales date boundaries.
+    pub fn today_pacific() -> Self {
+        Self::pacific_from_unix_secs(now_unix_secs())
+    }
+
+    /// Converts a Unix UTC timestamp to its civil date in US Pacific Time (PST/PDT with US DST rules).
+    pub fn pacific_from_unix_secs(unix_secs: i64) -> Self {
+        let offset_secs = us_pacific_offset_secs(unix_secs);
+        Self::from_unix_secs(unix_secs + offset_secs)
     }
 
     pub fn from_unix_secs(unix_secs: i64) -> Self {
         let days = unix_secs.div_euclid(86_400);
         Self::from_unix_days(days)
+    }
+
+    /// Day of week where `0 = Sunday, 1 = Monday, ..., 6 = Saturday` (1970-01-01 was Thursday = 4).
+    pub fn weekday(self) -> u32 {
+        (self.to_unix_days() + 4).rem_euclid(7) as u32
     }
 
     /// Howard Hinnant's exact civil_from_days algorithm (days since 1970-01-01).
@@ -102,6 +115,29 @@ pub fn now_unix_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Computes the exact US Pacific Time UTC offset (`-8h` PST or `-7h` PDT) for a Unix UTC timestamp
+/// under US Energy Policy Act of 2005 DST rules (2nd Sunday of March 02:00 PST = 10:00 UTC to
+/// 1st Sunday of November 02:00 PDT = 09:00 UTC).
+pub fn us_pacific_offset_secs(unix_secs: i64) -> i64 {
+    let year = CivilDate::from_unix_secs(unix_secs).year;
+    let mar1 = CivilDate::new(year, 3, 1).unwrap();
+    let mar_first_sun = 1 + (7 - mar1.weekday()) % 7;
+    let mar_second_sun = mar_first_sun + 7;
+    let dst_start_utc =
+        CivilDate::new(year, 3, mar_second_sun).unwrap().to_unix_days() * 86_400 + 10 * 3600;
+
+    let nov1 = CivilDate::new(year, 11, 1).unwrap();
+    let nov_first_sun = 1 + (7 - nov1.weekday()) % 7;
+    let dst_end_utc =
+        CivilDate::new(year, 11, nov_first_sun).unwrap().to_unix_days() * 86_400 + 9 * 3600;
+
+    if unix_secs >= dst_start_utc && unix_secs < dst_end_utc {
+        -7 * 3600
+    } else {
+        -8 * 3600
+    }
 }
 
 pub fn format_utc_iso(unix_secs: i64) -> String {

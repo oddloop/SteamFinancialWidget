@@ -142,6 +142,7 @@ struct WidgetApp {
     failure_count: u32,
     refresh_in_flight: bool,
     refresh_generation: u32,
+    refresh_cancel: Option<Arc<AtomicBool>>,
     shutdown: Arc<AtomicBool>,
     net_notify_handle: HANDLE,
     exit_requested: bool,
@@ -254,6 +255,7 @@ impl WidgetApp {
             failure_count: 0,
             refresh_in_flight: false,
             refresh_generation: 0,
+            refresh_cancel: None,
             shutdown: Arc::new(AtomicBool::new(false)),
             net_notify_handle: ptr::null_mut(),
             exit_requested: false,
@@ -443,6 +445,14 @@ impl WidgetApp {
         }
     }
 
+    fn cancel_in_flight_refresh(&mut self) {
+        if let Some(cancel) = self.refresh_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.refresh_in_flight = false;
+        self.refresh_generation = self.refresh_generation.wrapping_add(1);
+    }
+
     fn begin_refresh(&mut self, reason: &str) {
         if self.config.target_app_id <= 0 {
             self.health = WidgetHealth::Unconfigured;
@@ -494,6 +504,8 @@ impl WidgetApp {
         let config_clone = self.config.clone();
         let state_clone = self.state.clone();
         let shutdown = Arc::clone(&self.shutdown);
+        let job_cancel = Arc::new(AtomicBool::new(false));
+        self.refresh_cancel = Some(Arc::clone(&job_cancel));
 
         std::thread::spawn(move || {
             let result = execute_refresh_worker(
@@ -501,9 +513,9 @@ impl WidgetApp {
                 hwnd_raw,
                 config_clone,
                 state_clone,
-                &shutdown,
+                &job_cancel,
             );
-            if shutdown.load(Ordering::Relaxed) {
+            if shutdown.load(Ordering::Relaxed) || job_cancel.load(Ordering::Relaxed) {
                 return;
             }
             let boxed = Box::new(result);
@@ -523,6 +535,7 @@ impl WidgetApp {
             return;
         }
         self.refresh_in_flight = false;
+        self.refresh_cancel = None;
         let now = now_unix_secs();
 
         if res.wants_players {
@@ -540,7 +553,7 @@ impl WidgetApp {
                 if let Some(updated_sales) = res.sales_state {
                     self.state.partner_high_watermark = updated_sales.partner_high_watermark;
                     self.state.daily_net_units = updated_sales.daily_net_units;
-                    self.state.daily_net_sales_cents = updated_sales.daily_net_sales_cents;
+                    self.state.daily_net_sales_4dp = updated_sales.daily_net_sales_4dp;
                 }
                 self.state.last_successful_refresh_utc = Some(now);
                 self.state.last_error = None;
@@ -635,7 +648,10 @@ impl WidgetApp {
         self.revenue_text = if !self.state.has_any_sales_data() {
             "--".to_string()
         } else {
-            format!("${} net", self.format_usd_cents(self.state.total_net_sales_cents()))
+            format!(
+                "${} net",
+                self.format_usd_cents(self.state.total_net_sales_cents_rounded())
+            )
         };
 
         let last = self.latest_relevant_timestamp();
@@ -712,7 +728,7 @@ impl WidgetApp {
 
     fn build_healthy_status_text(&self, last: Option<i64>) -> String {
         if self.config.needs_financial_api() && self.state.has_any_sales_data() {
-            let today = CivilDate::today_utc();
+            let today = CivilDate::today_pacific();
             let today_units = self.state.units_for_date(today);
             if today_units != 0 {
                 let time = last
@@ -741,7 +757,7 @@ impl WidgetApp {
     }
 
     fn update_tooltips(&self) {
-        let today = CivilDate::today_utc();
+        let today = CivilDate::today_pacific();
         let mut lines = Vec::new();
         let mut header = self.config.effective_app_name();
         if self.config.target_app_id > 0 {
@@ -768,7 +784,7 @@ impl WidgetApp {
                 let today_u = self.state.units_for_date(today);
                 let week_u = self.state.units_in_last_days(today, 7);
                 let mut delta_line = format!(
-                    "Today (UTC): {}  |  7d: {}",
+                    "Today (PT): {}  |  7d: {}",
                     self.format_signed_count(today_u),
                     self.format_signed_count(week_u)
                 );
@@ -788,7 +804,7 @@ impl WidgetApp {
             if self.config.show_net_revenue_usd && self.state.has_any_sales_data() {
                 lines.push(format!(
                     "Net revenue: ${} USD",
-                    self.format_usd_cents(self.state.total_net_sales_cents())
+                    self.format_usd_cents(self.state.total_net_sales_cents_rounded())
                 ));
             }
         }
@@ -838,7 +854,7 @@ impl WidgetApp {
             parts.push(format!("{} playing", self.players_text));
         }
         if self.config.needs_financial_api() {
-            let today_u = self.state.units_for_date(CivilDate::today_utc());
+            let today_u = self.state.units_for_date(CivilDate::today_pacific());
             let delta = if self.state.has_any_sales_data() && today_u != 0 {
                 format!(" ({} today)", self.format_signed_count(today_u))
             } else {
@@ -848,7 +864,7 @@ impl WidgetApp {
             if self.config.show_net_revenue_usd && self.state.has_any_sales_data() {
                 parts.push(format!(
                     "${} net",
-                    self.format_usd_cents(self.state.total_net_sales_cents())
+                    self.format_usd_cents(self.state.total_net_sales_cents_rounded())
                 ));
             }
         }
@@ -875,11 +891,25 @@ impl WidgetApp {
             return false;
         };
 
+        let prev_key_plain = self
+            .config
+            .protected_api_key
+            .as_deref()
+            .and_then(|enc| unprotect(enc).ok());
+        let had_key = self.config.has_api_key();
+        let mut api_key_changed = false;
+
         if let Some(new_key) = res.new_api_key {
+            if prev_key_plain.as_deref() != Some(new_key.as_str()) {
+                api_key_changed = true;
+            }
             if let Ok(enc) = protect(&new_key) {
                 self.config.protected_api_key = Some(enc);
             }
         } else if res.clear_saved_api_key {
+            if had_key {
+                api_key_changed = true;
+            }
             self.config.protected_api_key = None;
         }
 
@@ -889,7 +919,7 @@ impl WidgetApp {
         let needs_revenue_resync = res.show_net_revenue_usd
             && !self.config.show_net_revenue_usd
             && !self.state.daily_net_units.is_empty()
-            && self.state.daily_net_sales_cents.is_empty();
+            && self.state.daily_net_sales_4dp.is_empty();
 
         let compact_changed = self.config.compact_mode != res.compact_mode;
         self.config.target_app_id = res.target_app_id;
@@ -919,11 +949,12 @@ impl WidgetApp {
         self.apply_topmost_and_opacity();
         startup::set_enabled(&self.profile, self.config.start_with_windows);
 
-        if app_changed || counting_changed || needs_revenue_resync {
+        if app_changed {
             self.state = WidgetRuntimeState::default();
-            // Cancel any in-flight refresh for the previous app by advancing generation
-            self.refresh_in_flight = false;
-            self.refresh_generation = self.refresh_generation.wrapping_add(1);
+            self.cancel_in_flight_refresh();
+        } else if api_key_changed || counting_changed || needs_revenue_resync {
+            self.state.reset_financial_cache();
+            self.cancel_in_flight_refresh();
         }
 
         self.store.save_config(&self.config);
@@ -1266,6 +1297,7 @@ impl WidgetApp {
 impl Drop for WidgetApp {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        self.cancel_in_flight_refresh();
         if !self.net_notify_handle.is_null() {
             unsafe {
                 CancelMibChangeNotify2(self.net_notify_handle);

@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
 
-use crate::json::{JsonValue, format_cents_plain};
+use crate::json::{JsonValue, format_usd_4dp_storage, round_usd_4dp_to_cents};
 use crate::time_util::{CivilDate, format_utc_iso, parse_iso_utc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetRuntimeState {
     pub partner_high_watermark: String,
     pub daily_net_units: BTreeMap<String, i64>,
-    /// Stored in exact USD cents to avoid floating-point drift.
-    pub daily_net_sales_cents: BTreeMap<String, i64>,
+    /// Stored in exact 1/10,000 USD units (`$0.0001`) so Steam's 4-decimal `net_sales_usd` values
+    /// aggregate without per-record rounding drift; rounded to cents only at display time.
+    pub daily_net_sales_4dp: BTreeMap<String, i64>,
     pub current_players: Option<i32>,
     pub last_combined_refresh_utc: Option<i64>,
     pub last_successful_refresh_utc: Option<i64>,
@@ -22,7 +23,7 @@ impl Default for WidgetRuntimeState {
         Self {
             partner_high_watermark: "0".to_string(),
             daily_net_units: BTreeMap::new(),
-            daily_net_sales_cents: BTreeMap::new(),
+            daily_net_sales_4dp: BTreeMap::new(),
             current_players: None,
             last_combined_refresh_utc: None,
             last_successful_refresh_utc: None,
@@ -43,8 +44,22 @@ impl WidgetRuntimeState {
         self.daily_net_units.values().copied().sum()
     }
 
-    pub fn total_net_sales_cents(&self) -> i64 {
-        self.daily_net_sales_cents.values().copied().sum()
+    pub fn total_net_sales_4dp(&self) -> i64 {
+        self.daily_net_sales_4dp.values().copied().sum()
+    }
+
+    pub fn total_net_sales_cents_rounded(&self) -> i64 {
+        round_usd_4dp_to_cents(self.total_net_sales_4dp())
+    }
+
+    /// Clears financial cache and sync watermark (used when API key or counting mode changes).
+    pub fn reset_financial_cache(&mut self) {
+        self.partner_high_watermark = "0".to_string();
+        self.daily_net_units.clear();
+        self.daily_net_sales_4dp.clear();
+        self.last_successful_refresh_utc = None;
+        self.last_combined_refresh_utc = None;
+        self.last_error = None;
     }
 
     pub fn has_any_sales_data(&self) -> bool {
@@ -92,8 +107,8 @@ impl WidgetRuntimeState {
         }
 
         let mut sales_map = BTreeMap::new();
-        for (k, &cents) in &self.daily_net_sales_cents {
-            sales_map.insert(k.clone(), JsonValue::Number(format_cents_plain(cents)));
+        for (k, &units_4dp) in &self.daily_net_sales_4dp {
+            sales_map.insert(k.clone(), JsonValue::Number(format_usd_4dp_storage(units_4dp)));
         }
 
         let mut map = BTreeMap::new();
@@ -160,8 +175,8 @@ impl WidgetRuntimeState {
         }
         if let Some(obj) = val.get("dailyNetSalesUsd").and_then(|x| x.as_object()) {
             for (k, v) in obj {
-                if let Some(cents) = v.as_cents() {
-                    s.daily_net_sales_cents.insert(k.clone(), cents);
+                if let Some(units_4dp) = v.as_usd_4dp() {
+                    s.daily_net_sales_4dp.insert(k.clone(), units_4dp);
                 }
             }
         }

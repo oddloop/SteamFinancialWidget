@@ -33,7 +33,7 @@ Grab the latest standalone `SteamFinancialWidget.exe` (Windows x64) from [GitHub
   - **Net Units only** — Steamworks financial data only
   - **Players only** — uses the public Steam Web API (**no Financial API key required**, great for trying the widget immediately on any AppID)
 - **Fast incremental sync**: Uses `GetChangedDatesForPartner` + `GetDetailedSales` with `highwatermark` pagination, **HTTP/2 & Keep-Alive session reuse** for multi-day catch-up syncs, automatic `429` (`Retry-After`) / transient `5xx` backoff retries, and per-source error isolation.
-- **Rich hover & tray tooltips**: Hover the widget to see **Today (UTC) delta**, **7-day delta**, **latest recorded day**, optional **Net Revenue (USD)** (off by default for safe streaming/screen sharing), and full readable error diagnostics.
+- **Rich hover & tray tooltips**: Hover the widget to see **Today (PT) delta**, **7-day delta**, **latest recorded day**, optional **Net Revenue (USD)** (off by default for safe streaming/screen sharing), and full readable error diagnostics.
 - **Encrypted local key storage**: Your Steamworks Financial API key is encrypted at rest using **Windows DPAPI** (`CryptProtectData`, scoped to the current Windows user) and automatically redacted from all error messages and state files.
 - **Steam Store name lookup**: Enter an AppID in Settings and click **Lookup** to auto-fill the public Store title (unreleased/private games can enter any custom name).
 - **Multi-game support via profiles**: Run multiple widgets side by side using `--profile <name>`.
@@ -44,7 +44,7 @@ Grab the latest standalone `SteamFinancialWidget.exe` (Windows x64) from [GitHub
 
 When using `IPartnerFinancialsService` (`GetDetailedSales`), the widget matches records where `primary_appid` or `appid` equals your configured AppID and `line_item_type` is `Package`:
 
-- **`package_sale_type = Steam`**: Sums `net_units_sold` (refunds are excluded; falls back to `gross_units_sold - gross_units_returned` if needed) and exact-cent `net_sales_usd` (shown only if **Show net revenue (USD)** is enabled).
+- **`package_sale_type = Steam`**: Sums `net_units_sold` (refunds are excluded; falls back to `gross_units_sold - gross_units_returned` if needed) and exact 4-decimal (`$0.0001`) `net_sales_usd` totals rounded to cents only on display (shown only if **Show net revenue (USD)** is enabled).
 - **`package_sale_type = Retail`**: Off by default. Enable **Include retail key activations** in Settings to include `gross_units_activated`.
 
 ---

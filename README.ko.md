@@ -33,7 +33,7 @@
   - **Net Units only** — Steamworks 판매 지표만 표시
   - **Players only** — 공개 Steam API만 사용 (**Financial API 키 없이도 아무 AppID로 바로 실행·체험 가능**)
 - **빠른 증분 동기화 & 오류 격리**: `GetChangedDatesForPartner` + `GetDetailedSales` highwatermark 증분 동기화, 밀린 다일 동기화 시 **HTTP/2 · Keep-Alive 연결 재사용**, `429`(`Retry-After`)·`5xx` 지수 백오프 재시도, 두 API 간 독립 오류 격리를 지원합니다.
-- **호버 & 트레이 상세 툴팁**: 위젯에 마우스를 올리면 **오늘(UTC) 증감**, **최근 7일 증감**, **최근 기록일**, 선택적 **순매출(USD, 방송/화면공유 안전을 위해 기본 OFF)**, 그리고 마스킹된 정확한 오류 원인을 바로 확인할 수 있습니다.
+- **호버 & 트레이 상세 툴팁**: 위젯에 마우스를 올리면 **오늘(PT) 증감**, **최근 7일 증감**, **최근 기록일**, 선택적 **순매출(USD, 방송/화면공유 안전을 위해 기본 OFF)**, 그리고 마스킹된 정확한 오류 원인을 바로 확인할 수 있습니다.
 - **안전한 키 보관**: Steamworks Financial API 키는 현재 Windows 사용자 계정 전용 **Windows DPAPI**(`CryptProtectData`)로 암호화해 `%LOCALAPPDATA%\SteamFinancialWidget\config.json`에 저장하며, 에러 메시지와 상태 파일에서 API 키를 자동 마스킹합니다.
 - **AppID 이름 자동 조회 & 다중 게임 프로필**: 설정 창에서 **Lookup** 버튼으로 공개 Steam 스토어 이름을 자동 채울 수 있고, `--profile <이름>`으로 여러 게임을 동시에 띄울 수 있습니다.
 
@@ -43,7 +43,7 @@
 
 `IPartnerFinancialsService` (`GetDetailedSales`) 응답 중 `primary_appid` 또는 `appid`가 설정한 AppID와 일치하고 `line_item_type`이 `Package`인 행만 집계합니다.
 
-- **`package_sale_type = Steam`**: `net_units_sold` 합산(환불 제외, 필드 부재 시 `gross_units_sold - gross_units_returned` 폴백) 및 정수 센트 기반 `net_sales_usd` 합산(**Show net revenue (USD)** 옵션을 켠 경우에만 표시).
+- **`package_sale_type = Steam`**: `net_units_sold` 합산(환불 제외, 필드 부재 시 `gross_units_sold - gross_units_returned` 폴백) 및 소수점 4자리(`$0.0001`) 정수 단위 `net_sales_usd` 합산 후 표시 시점에만 센트 반올림(**Show net revenue (USD)** 옵션을 켠 경우에만 표시).
 - **`package_sale_type = Retail`**: 기본 제외. 설정에서 **Include retail key activations**를 켜면 `gross_units_activated`를 포함합니다.
 
 ---

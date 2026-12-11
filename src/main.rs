@@ -69,14 +69,19 @@ mod tests {
 
     use crate::config::{AppConfig, HeaderStyle, StateStore, TextAlignment, WidgetDisplayMode};
     use crate::crypto::{CryptoError, protect, redact_secrets, unprotect};
-    use crate::json::{self, format_cents_commas, format_cents_plain, format_i64_commas, parse_decimal_cents};
+    use crate::json::{
+        self, format_cents_commas, format_cents_plain, format_i64_commas, format_usd_4dp_storage,
+        parse_decimal_usd_4dp, round_usd_4dp_to_cents,
+    };
     use crate::profile::ProfileOptions;
     use crate::state::WidgetRuntimeState;
     use crate::steam::{
         HttpResponse, HttpTransport, get_current_players, lookup_app_name, normalize_date,
         parse_sales_record, refresh_sales,
     };
-    use crate::time_util::{CivilDate, format_utc_iso, parse_iso_utc};
+    use crate::time_util::{
+        CivilDate, format_utc_iso, parse_iso_utc, us_pacific_offset_secs,
+    };
     use crate::widget::truncate_tray_tip;
 
     type MockHandler = Box<dyn Fn(&str, &str) -> Result<HttpResponse, String>>;
@@ -126,20 +131,70 @@ mod tests {
         let v = json::parse(raw).unwrap();
         assert_eq!(v.get("title").and_then(|x| x.as_str()), Some("한국어 게임 🎮"));
         assert_eq!(v.get("count").and_then(|x| x.as_i64()), Some(12345));
-        assert_eq!(v.get("usd").and_then(|x| x.as_cents()), Some(1_821_050));
+        assert_eq!(v.get("usd").and_then(|x| x.as_usd_4dp()), Some(182_105_000));
         assert_eq!(v.get("arr").and_then(|x| x.as_array()).map(|a| a.len()), Some(3));
     }
 
     #[test]
-    fn decimal_cents_and_comma_formatting_are_exact() {
-        assert_eq!(parse_decimal_cents("125.50"), Some(12550));
-        assert_eq!(parse_decimal_cents("125.5"), Some(12550));
-        assert_eq!(parse_decimal_cents("-12.345"), Some(-1235));
-        assert_eq!(parse_decimal_cents("42"), Some(4200));
+    fn decimal_usd_4dp_precision_and_comma_formatting_are_exact() {
+        assert_eq!(parse_decimal_usd_4dp("125.50"), Some(1_255_000));
+        assert_eq!(parse_decimal_usd_4dp("125.5"), Some(1_255_000));
+        assert_eq!(parse_decimal_usd_4dp("14.9925"), Some(149_925));
+        assert_eq!(parse_decimal_usd_4dp("-12.3456"), Some(-123_456));
+        assert_eq!(parse_decimal_usd_4dp("-12.34565"), Some(-123_457));
+        assert_eq!(parse_decimal_usd_4dp("42"), Some(420_000));
+        assert_eq!(format_usd_4dp_storage(149_925), "14.9925");
+        assert_eq!(format_usd_4dp_storage(-123_456), "-12.3456");
+
+        // Summing 1,000 records of $0.0049 must equal $4.90 (not $0.00 from per-record cent rounding)
+        let per_record = parse_decimal_usd_4dp("0.0049").unwrap();
+        assert_eq!(per_record, 49);
+        assert_eq!(round_usd_4dp_to_cents(per_record * 1_000), 490);
+        assert_eq!(round_usd_4dp_to_cents(-123_456), -1_235);
+
         assert_eq!(format_cents_plain(12550), "125.50");
         assert_eq!(format_cents_commas(1_842_050), "18,420.50");
         assert_eq!(format_i64_commas(1_017_896), "1,017,896");
         assert_eq!(format_i64_commas(-12_340), "-12,340");
+    }
+
+    #[test]
+    fn pacific_time_dst_and_date_boundaries_match_steam_financial_calendar() {
+        // 2026 US DST starts 2nd Sunday of March (2026-03-08) at 02:00 PST = 10:00:00Z
+        let before_spring = parse_iso_utc("2026-03-08T09:59:59Z").unwrap();
+        let at_spring = parse_iso_utc("2026-03-08T10:00:00Z").unwrap();
+        assert_eq!(us_pacific_offset_secs(before_spring), -8 * 3600);
+        assert_eq!(us_pacific_offset_secs(at_spring), -7 * 3600);
+
+        // 2026 US DST ends 1st Sunday of November (2026-11-01) at 02:00 PDT = 09:00:00Z
+        let before_fall = parse_iso_utc("2026-11-01T08:59:59Z").unwrap();
+        let at_fall = parse_iso_utc("2026-11-01T09:00:00Z").unwrap();
+        assert_eq!(us_pacific_offset_secs(before_fall), -7 * 3600);
+        assert_eq!(us_pacific_offset_secs(at_fall), -8 * 3600);
+
+        // In winter (PST UTC-8): 2026-12-11 07:59:59Z is still 2026-12-10 PT; 08:00:00Z is 2026-12-11 PT
+        let late_pt = parse_iso_utc("2026-12-11T07:59:59Z").unwrap();
+        let next_pt = parse_iso_utc("2026-12-11T08:00:00Z").unwrap();
+        assert_eq!(
+            CivilDate::pacific_from_unix_secs(late_pt),
+            CivilDate::new(2026, 12, 10).unwrap()
+        );
+        assert_eq!(
+            CivilDate::pacific_from_unix_secs(next_pt),
+            CivilDate::new(2026, 12, 11).unwrap()
+        );
+
+        // In summer (PDT UTC-7): 2026-07-11 06:59:59Z is 2026-07-10 PT; 07:00:00Z is 2026-07-11 PT
+        let summer_late = parse_iso_utc("2026-07-11T06:59:59Z").unwrap();
+        let summer_next = parse_iso_utc("2026-07-11T07:00:00Z").unwrap();
+        assert_eq!(
+            CivilDate::pacific_from_unix_secs(summer_late),
+            CivilDate::new(2026, 7, 10).unwrap()
+        );
+        assert_eq!(
+            CivilDate::pacific_from_unix_secs(summer_next),
+            CivilDate::new(2026, 7, 11).unwrap()
+        );
     }
 
     #[test]
@@ -173,7 +228,7 @@ mod tests {
 
         let delta = parse_sales_record(&rec, &cfg);
         assert_eq!(delta.net_units, 14);
-        assert_eq!(delta.net_sales_cents, 12_550);
+        assert_eq!(delta.net_sales_4dp, 1_255_000);
     }
 
     #[test]
@@ -219,7 +274,7 @@ mod tests {
         );
         assert_eq!(excluded.net_units, 0);
         assert_eq!(included.net_units, 5);
-        assert_eq!(included.net_sales_cents, 0);
+        assert_eq!(included.net_sales_4dp, 0);
 
         let wrong = json::parse(
             r#"{ "primary_appid": 999, "line_item_type": "Package", "package_sale_type": "Steam", "net_units_sold": 50 }"#,
@@ -251,11 +306,11 @@ mod tests {
             }
             if path.contains("highwatermark_id=0") {
                 return ok_json(
-                    r#"{ "response": { "results": [ { "primary_appid": 42, "line_item_type": "Package", "package_sale_type": "Steam", "net_units_sold": 10, "net_sales_usd": "99.90" } ], "max_id": 100 } }"#,
+                    r#"{ "response": { "results": [ { "primary_appid": 42, "line_item_type": "Package", "package_sale_type": "Steam", "net_units_sold": 10, "net_sales_usd": "99.9040" } ], "max_id": 100 } }"#,
                 );
             }
             ok_json(
-                r#"{ "response": { "results": [ { "primary_appid": 42, "line_item_type": "Package", "package_sale_type": "Steam", "net_units_sold": 5, "net_sales_usd": "49.95" } ], "max_id": 100 } }"#,
+                r#"{ "response": { "results": [ { "primary_appid": 42, "line_item_type": "Package", "package_sale_type": "Steam", "net_units_sold": 5, "net_sales_usd": "49.9540" } ], "max_id": 100 } }"#,
             )
         });
 
@@ -269,9 +324,11 @@ mod tests {
 
         assert_eq!(st.partner_high_watermark, "987654321");
         assert_eq!(st.daily_net_units.get("2026-05-01"), Some(&15));
-        assert_eq!(st.daily_net_sales_cents.get("2026-05-01"), Some(&14_985));
+        // 99.9040 + 49.9540 = 149.8580 -> rounds to 149.86 only at display (per-record rounding would have lost $0.01!)
+        assert_eq!(st.daily_net_sales_4dp.get("2026-05-01"), Some(&1_498_580));
         assert_eq!(st.total_net_downloads(), 15);
-        assert_eq!(st.total_net_sales_cents(), 14_985);
+        assert_eq!(st.total_net_sales_4dp(), 1_498_580);
+        assert_eq!(st.total_net_sales_cents_rounded(), 14_986);
     }
 
     #[test]
@@ -407,6 +464,19 @@ mod tests {
         assert_eq!(loaded_st.partner_high_watermark, "12345");
         assert_eq!(loaded_st.total_net_downloads(), 42);
         assert_eq!(loaded_st.current_players, Some(9));
+
+        // Financial cache reset clears watermark & daily sales while preserving live player count
+        let mut reset_st = loaded_st;
+        reset_st.daily_net_sales_4dp.insert("2026-05-01".to_string(), 123_450);
+        reset_st.last_successful_refresh_utc = Some(1_700_000_000);
+        reset_st.last_error = Some("old partner error".to_string());
+        reset_st.reset_financial_cache();
+        assert_eq!(reset_st.partner_high_watermark, "0");
+        assert!(reset_st.daily_net_units.is_empty());
+        assert!(reset_st.daily_net_sales_4dp.is_empty());
+        assert!(reset_st.last_successful_refresh_utc.is_none());
+        assert!(reset_st.last_error.is_none());
+        assert_eq!(reset_st.current_players, Some(9));
 
         // Round-trip new display customization fields
         let mut custom = cfg;

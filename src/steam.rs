@@ -281,7 +281,7 @@ fn query_retry_after_secs(req: HINTERNET) -> Option<u64> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SalesRecordDelta {
     pub net_units: i64,
-    pub net_sales_cents: i64,
+    pub net_sales_4dp: i64,
 }
 
 pub fn refresh_sales<T: HttpTransport, F: FnMut(&str)>(
@@ -334,7 +334,7 @@ pub fn refresh_sales<T: HttpTransport, F: FnMut(&str)>(
         let daily = fetch_daily_sales(transport, api_key, date, config, cancel)?;
         let norm = normalize_date(date);
         state.daily_net_units.insert(norm.clone(), daily.net_units);
-        state.daily_net_sales_cents.insert(norm, daily.net_sales_cents);
+        state.daily_net_sales_4dp.insert(norm, daily.net_sales_4dp);
     }
 
     state.partner_high_watermark = result_hwm;
@@ -370,7 +370,7 @@ fn fetch_daily_sales<T: HttpTransport>(
             for record in results {
                 let d = parse_sales_record(record, config);
                 total.net_units += d.net_units;
-                total.net_sales_cents += d.net_sales_cents;
+                total.net_sales_4dp += d.net_sales_4dp;
             }
         }
 
@@ -524,7 +524,7 @@ pub fn parse_sales_record(record: &JsonValue, config: &AppConfig) -> SalesRecord
         };
         return SalesRecordDelta {
             net_units: activated,
-            net_sales_cents: 0,
+            net_sales_4dp: 0,
         };
     }
 
@@ -550,14 +550,14 @@ pub fn parse_sales_record(record: &JsonValue, config: &AppConfig) -> SalesRecord
         }
     };
 
-    let net_sales_cents = record
+    let net_sales_4dp = record
         .get("net_sales_usd")
-        .and_then(|x| x.as_cents())
+        .and_then(|x| x.as_usd_4dp())
         .unwrap_or(0);
 
     SalesRecordDelta {
         net_units,
-        net_sales_cents,
+        net_sales_4dp,
     }
 }
 

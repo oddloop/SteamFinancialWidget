@@ -61,16 +61,19 @@ impl JsonValue {
         }
     }
 
-    pub fn as_cents(&self) -> Option<i64> {
+    /// Parses a numeric/string JSON value into exact 1/10,000 USD integer units (`$0.0001`).
+    pub fn as_usd_4dp(&self) -> Option<i64> {
         match self {
-            JsonValue::Number(s) | JsonValue::String(s) => parse_decimal_cents(s),
+            JsonValue::Number(s) | JsonValue::String(s) => parse_decimal_usd_4dp(s),
             _ => None,
         }
     }
 }
 
-/// Parses a decimal string like `"125.50"`, `"-12.3"`, `"42"`, or `"10.556"` into exact rounded integer cents.
-pub fn parse_decimal_cents(raw: &str) -> Option<i64> {
+/// Parses a decimal USD string (e.g. `"125.50"`, `"14.9925"`, `"-3.5050"`, `"42"`) into exact
+/// 1/10,000 USD integer units (`1 USD = 10_000`) to avoid per-record rounding drift when
+/// aggregating Steam's 4-decimal `net_sales_usd` values.
+pub fn parse_decimal_usd_4dp(raw: &str) -> Option<i64> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
@@ -111,14 +114,39 @@ pub fn parse_decimal_cents(raw: &str) -> Option<i64> {
     let fb = frac_str.as_bytes();
     let d1 = fb.first().map(|&b| (b - b'0') as i64).unwrap_or(0);
     let d2 = fb.get(1).map(|&b| (b - b'0') as i64).unwrap_or(0);
-    let round_up = fb.get(2).map(|&b| b >= b'5').unwrap_or(false);
+    let d3 = fb.get(2).map(|&b| (b - b'0') as i64).unwrap_or(0);
+    let d4 = fb.get(3).map(|&b| (b - b'0') as i64).unwrap_or(0);
+    let round_up = fb.get(4).map(|&b| b >= b'5').unwrap_or(false);
 
-    let mut cents = whole.checked_mul(100)?.checked_add(d1 * 10 + d2)?;
+    let frac_4dp = d1 * 1_000 + d2 * 100 + d3 * 10 + d4;
+    let mut scaled = whole.checked_mul(10_000)?.checked_add(frac_4dp)?;
     if round_up {
-        cents = cents.checked_add(1)?;
+        scaled = scaled.checked_add(1)?;
     }
 
-    Some(if neg { -cents } else { cents })
+    Some(if neg { -scaled } else { scaled })
+}
+
+/// Rounds exact 1/10,000 USD units (`$0.0001`) to USD cents (`$0.01`) using symmetric half-up rounding
+/// only at display time.
+pub fn round_usd_4dp_to_cents(units_4dp: i64) -> i64 {
+    let neg = units_4dp < 0;
+    let abs = units_4dp.unsigned_abs();
+    let cents = ((abs + 50) / 100) as i64;
+    if neg { -cents } else { cents }
+}
+
+/// Formats exact 1/10,000 USD units for JSON persistence with full 4-decimal precision.
+pub fn format_usd_4dp_storage(units_4dp: i64) -> String {
+    let neg = units_4dp < 0;
+    let abs = units_4dp.unsigned_abs();
+    let whole = abs / 10_000;
+    let frac = abs % 10_000;
+    if neg {
+        format!("-{whole}.{frac:04}")
+    } else {
+        format!("{whole}.{frac:04}")
+    }
 }
 
 pub fn format_cents_plain(cents: i64) -> String {
